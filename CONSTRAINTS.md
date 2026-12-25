@@ -14,7 +14,7 @@ Every check **blocks**: agents here run unattended and merge through `ship`, and
 - No secrets in the repo or its history.
 - This file and `.gitleaks.toml` are not weakened to make a change pass. Raising the bar is a normal change; lowering it is a separate PR that says why.
 
-An exception goes in the Exceptions table, with an owner and an expiry; the floor guard reports each new row so the review sees it.
+An exception goes in the Exceptions table, with an owner and an expiry; the floor guard reports each new or edited row so the review sees it, and fails one with an empty cell or an expiry that is past or more than 90 days away.
 
 ## Enforced with numbers
 

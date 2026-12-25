@@ -135,7 +135,7 @@ full() {
 
 case "$stage" in
   fast) fast ;; task) task ;; full) full ;;
-  floor) need node; run floor node scripts/floor-guard.mjs --base "$base" ;;
+  floor) need node; run floor node scripts/floor-guard.mjs --base "$base"; run floor-tests node --test scripts/floor-guard.test.mjs ;;
   secrets-history) need gitleaks; run secrets gitleaks git . --redact --verbose --no-banner --log-level warn --ignore-gitleaks-allow ;;
   dependencies) need osv-scanner; need node; run dependencies osv ;;
   code-scan) need semgrep; need node; run code-scan semgrep_scan ;;
