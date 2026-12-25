@@ -73,7 +73,7 @@ Bookkeeping files (a conflict only in these is mechanical):
 
 ## Checks
 
-Required on `main`: `floor`, `secrets`, `dependencies` and `code-scan` (`.github/workflows/constraints.yml`), `format`, `lint`, `typecheck`, `architecture` and `test` (`.github/workflows/ci.yml`), all defined in `CONSTRAINTS.md`, and `ship`. A person adds new jobs to the `main` ruleset after the PR that creates them merges.
+Required on `main`: `floor`, `secrets`, `dependencies` and `code-scan` (`.github/workflows/constraints.yml`), `format`, `lint`, `typecheck`, `architecture`, `test`, `rust` and `build` (`.github/workflows/ci.yml`), all defined in `CONSTRAINTS.md`, and `ship`. A person adds new jobs to the `main` ruleset after the PR that creates them merges.
 
 After changing that list here and merging it, re-run `/swe-factory:setup-ship`: it syncs the ruleset to it.
 
