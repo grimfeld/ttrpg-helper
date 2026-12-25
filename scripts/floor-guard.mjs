@@ -215,9 +215,12 @@ const addedRules = added.filter(
   (l) => isConstraints(l.file) && ruleKey(l.text) !== null
 );
 for (const r of removedRules) {
+  // Exception rows are judged above, by exceptionProblem alone: a renewal is a changed date, not a
+  // changed threshold, and dropping a row tightens.
+  if (isException(r.text)) continue;
   const a = addedRules.find((x) => ruleKey(x.text) === ruleKey(r.text));
   if (!a) {
-    if (!isException(r.text)) flag("rule-removed", r.file, r.text); // dropping an exception tightens: silent
+    flag("rule-removed", r.file, r.text);
     continue;
   }
   const before = thresholds(r.text),
