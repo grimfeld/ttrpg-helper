@@ -101,17 +101,49 @@ const STUBS =
 // 2. A test made easier (added skips). Vitest/Playwright, then Rust.
 const SKIPS = /\.(skip|todo|fixme)\b|\bxit\(|\bxdescribe\(|#\[ignore\b/;
 
+// 1a. A new or edited row of the Exceptions table. The row is the tracked route the floor offers, so a
+// valid one is reported for the reviewer without failing; `ship` is the approval. A row fails when a
+// cell is empty, or its expiry isn't a real date from today (UTC) to MAX_EXCEPTION_DAYS ahead.
+const isException = (t) => /^\| *(W|E)\d+ *\|/.test(t.trim());
+const MAX_EXCEPTION_DAYS = 90;
+const EXCEPTION_COLUMNS = ["ID", "Rule", "Path", "Reason", "Owner", "Expires"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const exceptionProblem = (row) => {
+  const cells = row
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim());
+  if (cells.length !== EXCEPTION_COLUMNS.length)
+    return `needs ${EXCEPTION_COLUMNS.length} cells, has ${cells.length}`;
+  const empty = EXCEPTION_COLUMNS.filter(
+    (_, i) => !/[\p{L}\p{N}]/u.test(cells[i])
+  );
+  if (empty.length > 0) return "empty " + empty.join(", ");
+  const expires = cells[5];
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(expires) ? Date.parse(expires) : NaN;
+  // The round trip rejects a day the month doesn't have, which some engines roll over.
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== expires)
+    return `expiry "${expires}" is not a YYYY-MM-DD date`;
+  const today = Date.parse(new Date().toISOString().slice(0, 10));
+  const days = (at - today) / DAY_MS;
+  if (days < 0) return `expired on ${expires}`;
+  if (days > MAX_EXCEPTION_DAYS)
+    return `expires in ${days} days, more than ${MAX_EXCEPTION_DAYS}`;
+  return null;
+};
+const exceptions = [];
+
 for (const { file, text } of added) {
-  if (!isCode(file)) {
-    if (isConstraints(file) && /^\| *(W|E)\d+ *\|/.test(text))
-      flag("new-exception", file, text);
-    continue;
+  if (isConstraints(file) && isException(text)) {
+    const problem = exceptionProblem(text);
+    if (problem) flag("invalid-exception", file, `${problem}: ${text}`);
+    else exceptions.push({ file, text: text.trim() });
   }
+  if (!isCode(file)) continue;
   if (SUPPRESSIONS.test(text)) flag("silenced-checker", file, text);
   if (STUBS.test(text)) flag("unfinished-work", file, text);
   if (SKIPS.test(text)) flag("test-made-easier", file, text);
-  if (isConstraints(file) && /^\| *(W|E)\d+ *\|/.test(text))
-    flag("new-exception", file, text);
 }
 
 // 2b. A test file deleted, or an assertion removed from a test file that still exists.
@@ -149,7 +181,6 @@ const ruleKey = (t) => {
   if (/^[-*] /.test(s)) return s.slice(2).split(":")[0].trim();
   return null; // prose, headings, dates: not a rule
 };
-const isException = (t) => /^\| *(W|E)\d+ *\|/.test(t.trim());
 const MIN_BEFORE =
   /(>=|>|≥|at least|minimum|\bmin\b|no less than|not fall|not drop)\s*$/;
 const MAX_BEFORE =
@@ -206,6 +237,19 @@ for (const r of removedRules) {
     });
   }
   if (verdict) flag(verdict, r.file, r.text + "  ->  " + a.text);
+}
+
+// Exceptions are printed on every run. In CI each is also an annotation, so a green check still shows
+// them on the PR.
+if (exceptions.length > 0) {
+  console.log(`floor-guard: ${exceptions.length} exception(s) to review:`);
+  for (const { file, text } of exceptions) {
+    console.log(`  [exception] ${file}: ${text}`);
+    if (process.env.GITHUB_ACTIONS === "true")
+      console.log(
+        `::warning file=${file},title=Exception to review::${text.replaceAll("%", "%25")}`
+      );
+  }
 }
 
 if (findings.length === 0) {
