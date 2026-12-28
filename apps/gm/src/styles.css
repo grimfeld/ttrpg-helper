@@ -492,26 +492,16 @@ select {
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: #000;
+  isolation: isolate;
 }
 
+/* BroadcastView fades the takes. Adding them up, rather than laying one over the other, keeps
+   a crossfade between two full pictures at full strength. */
 .take {
   position: absolute;
   inset: 0;
-}
-
-.take.fade-in {
-  animation-name: fade-in;
-  animation-timing-function: ease-in-out;
-  animation-fill-mode: both;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  opacity: 0;
+  mix-blend-mode: plus-lighter;
 }
 
 .broadcast-image {

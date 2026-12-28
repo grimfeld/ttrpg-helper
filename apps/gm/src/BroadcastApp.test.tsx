@@ -6,15 +6,41 @@ import {
   screen,
 } from "@testing-library/react";
 import type { BroadcastProjection } from "@ttrpg-helper/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BroadcastApp } from "./BroadcastApp";
 import { Root } from "./BroadcastRoot";
 import type { BroadcastReceiver } from "./platform";
 import { testPlatform } from "./testPlatform";
 
+/** The latest fade of each take's element; jsdom has no Web Animations. */
+interface Fade {
+  readonly from: number;
+  readonly to: number;
+  readonly duration: number;
+}
+const fades = new Map<Element, Fade>();
+let fadesStarted = 0;
+
+beforeEach(() => {
+  fades.clear();
+  fadesStarted = 0;
+  Element.prototype.animate = function (this: Element, keyframes, options) {
+    const [first, last] = keyframes as Keyframe[];
+    const { duration } = options as KeyframeAnimationOptions;
+    fadesStarted += 1;
+    fades.set(this, {
+      from: Number(first?.opacity),
+      to: Number(last?.opacity),
+      duration: Number(duration),
+    });
+    return { cancel: () => undefined } as Animation;
+  };
+});
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  Reflect.deleteProperty(Element.prototype, "animate");
 });
 
 function fakeReceiver() {
@@ -63,6 +89,28 @@ const onAir = (
 });
 
 const canvas = () => screen.getByTestId("broadcast-canvas");
+const takes = () => canvas().querySelectorAll<HTMLElement>(".take");
+
+/** The take showing this Scene title. */
+function take(title: string): HTMLElement {
+  const found = screen.getByText(title).closest<HTMLElement>(".take");
+  if (found === null) throw new Error(`no take ${title}`);
+  return found;
+}
+const imagesOf = (title: string) => take(title).querySelectorAll("img");
+/** Loads a new take's images, from the opacity the stylesheet starts it at. */
+const arrive = (title: string) => {
+  showAt(title, 0);
+  loadImages(title);
+};
+const loadImages = (title: string) => {
+  for (const image of imagesOf(title)) fireEvent.load(image);
+};
+const fadeOf = (title: string) => fades.get(take(title));
+/** Plays a take having reached this opacity on screen. */
+const showAt = (title: string, opacity: number) => {
+  take(title).style.opacity = String(opacity);
+};
 
 describe("Broadcast window", () => {
   it("starts black, asks for what is on air, and has no controls", () => {
@@ -91,29 +139,140 @@ describe("Broadcast window", () => {
     expect(screen.queryByText("Older")).toBeNull();
   });
 
-  it("crossfades a new take over the old one for 600 ms", () => {
+  it("fades the old take out while the new one fades in, over 600 ms", () => {
     vi.useFakeTimers();
     const { receiver, send } = fakeReceiver();
     render(<BroadcastApp receiver={receiver} />);
     send(onAir(1, 1, "First"));
+    arrive("First");
+    expect(fadeOf("First")).toEqual({ from: 0, to: 1, duration: 600 });
+    showAt("First", 1);
     send(onAir(2, 2, "Second"));
-    expect(canvas().querySelectorAll(".take")).toHaveLength(2);
-    const incoming = canvas().querySelector<HTMLElement>(".take.fade-in");
-    expect(incoming?.style.animationDuration).toBe("600ms");
+    arrive("Second");
+    expect(takes()).toHaveLength(2);
+    expect(fadeOf("First")).toEqual({ from: 1, to: 0, duration: 600 });
+    expect(fadeOf("Second")).toEqual({ from: 0, to: 1, duration: 600 });
     act(() => {
       vi.advanceTimersByTime(600);
     });
-    expect(canvas().querySelectorAll(".take")).toHaveLength(1);
+    expect(takes()).toHaveLength(1);
     expect(screen.queryByText("First")).toBeNull();
+  });
+
+  it("fades the old take out when the next Scene is empty", () => {
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    showAt("First", 1);
+    send({
+      revision: 2,
+      blackout: false,
+      scene: { take: 2, title: "", backgrounds: [], overlays: [] },
+    });
+    expect(fadeOf("First")).toEqual({ from: 1, to: 0, duration: 600 });
+  });
+
+  it("keeps the old take up until the new one's images have loaded or failed", () => {
+    vi.useFakeTimers();
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send(onAir(2, 2, "Second"));
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    const [background, token] = imagesOf("Second");
+    if (background === undefined || token === undefined)
+      throw new Error("no images");
+    fireEvent.load(background);
+    expect(fadeOf("First")?.to).toBe(1);
+    expect(fadeOf("Second")).toBeUndefined();
+    fireEvent.error(token);
+    expect(fadeOf("First")?.to).toBe(0);
+    expect(fadeOf("Second")?.to).toBe(1);
+  });
+
+  it("carries on from the opacities on screen on a second Activate mid-crossfade", () => {
+    vi.useFakeTimers();
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    arrive("First");
+    showAt("First", 1);
+    send(onAir(2, 2, "Second"));
+    arrive("Second");
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    showAt("First", 0.4);
+    showAt("Second", 0.6);
+    send(onAir(3, 3, "Third"));
+    arrive("Third");
+    // They restart together, so the opacities add up to 1 all the way.
+    expect(fadeOf("First")).toEqual({ from: 0.4, to: 0, duration: 600 });
+    expect(fadeOf("Second")).toEqual({ from: 0.6, to: 0, duration: 600 });
+    expect(fadeOf("Third")).toEqual({ from: 0, to: 1, duration: 600 });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(takes()).toHaveLength(3);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(takes()).toHaveLength(1);
+    expect(screen.getByText("Third")).toBeDefined();
+  });
+
+  it("drops a take that is replaced before its images loaded", () => {
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send(onAir(2, 2, "Second"));
+    send(onAir(3, 3, "Third"));
+    expect(screen.queryByText("Second")).toBeNull();
+    loadImages("Third");
+    expect(fadeOf("First")?.to).toBe(0);
+    expect(fadeOf("Third")?.to).toBe(1);
+  });
+
+  it("never shows a take whose images load after going off air", () => {
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send(onAir(2, 2, "Second"));
+    send({ revision: 3, blackout: false, scene: null });
+    expect(screen.queryByText("Second")).toBeNull();
+    expect(screen.getByText("First")).toBeDefined();
+  });
+
+  it("keeps the picture still under the fade to black, then lets it go", () => {
+    vi.useFakeTimers();
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send({ revision: 2, blackout: false, scene: null });
+    expect(fadeOf("First")?.to).toBe(1);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(takes()).toHaveLength(0);
   });
 
   it("updates the picture in place for an edit within the same take", () => {
     const { receiver, send } = fakeReceiver();
     render(<BroadcastApp receiver={receiver} />);
     send(onAir(1, 1, "Before"));
+    loadImages("Before");
     send(onAir(2, 1, "After"));
-    expect(canvas().querySelectorAll(".take")).toHaveLength(1);
+    loadImages("After");
+    expect(takes()).toHaveLength(1);
     expect(screen.getByText("After")).toBeDefined();
+    expect(fadesStarted).toBe(1);
   });
 
   it("fades to black on Blackout and back", () => {
