@@ -13,9 +13,6 @@ fn main() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .manage(media_import::PickedImages::default())
         .on_window_event(session_end::exit_with_main_window)
-        .invoke_handler(tauri::generate_handler![
-            media_import::pick_images,
-            media_import::read_picked_image
-        ])
+        .invoke_handler(media_import::commands())
         .run(tauri::generate_context!())
 }
