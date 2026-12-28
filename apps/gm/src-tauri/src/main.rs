@@ -2,10 +2,12 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod data_folder_lock;
 mod media_import;
 
 fn main() {
     tauri::Builder::default()
+        .setup(data_folder_lock::open_main_window)
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(media_import::PickedImages::default())
