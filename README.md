@@ -26,6 +26,8 @@ pnpm dev:gm       # the GM app, in a window titled "TTRPG Helper GM"
 pnpm dev:player   # the Player app, in a window titled "TTRPG Helper Player"
 ```
 
+Only one copy of the GM app can be open at a time (ADR-0007): a second one says so and closes, so two copies can't overwrite each other's work. A second `pnpm dev:gm` stops before that, because the first one uses the port.
+
 Each command starts the app's Vite dev server (GM on port 5173, Player on 5174) and opens the Tauri window on it. `pnpm check` runs the checks a change must pass (`CONSTRAINTS.md`).
 
 ## Using the GM app

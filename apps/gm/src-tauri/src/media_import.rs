@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::ipc::Response;
+use tauri::ipc::{Invoke, Response};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
@@ -90,6 +90,11 @@ pub fn read_picked_image(
     picked: State<'_, PickedImages>,
 ) -> Result<Response, String> {
     picked.read(index).map(Response::new)
+}
+
+/// The picker's commands, for the app to register.
+pub fn commands() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![pick_images, read_picked_image]
 }
 
 #[cfg(test)]

@@ -13,3 +13,7 @@ tauri-build = { workspace = true }
 tauri = { workspace = true, features = ["protocol-asset"] }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-fs = { workspace = true }
+
+# Tauri's mock app, for tests only.
+[dev-dependencies]
+tauri = { workspace = true, features = ["test"] }
