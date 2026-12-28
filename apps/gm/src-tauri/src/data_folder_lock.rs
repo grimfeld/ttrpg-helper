@@ -8,7 +8,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use tauri::{App, Manager, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 /// Locked while a copy is open. It stays on disk, empty, and only its lock counts: the system
@@ -46,25 +46,36 @@ struct Claim {
 }
 
 /// The app's setup: opens the main window if this copy has the data folder to itself. If not,
-/// says why and exits; with no window, nothing can write.
+/// says why and exits.
 pub fn open_main_window(app: &mut App) -> Result<(), Box<dyn Error>> {
-    match claim(&app.path().app_data_dir()?, PATIENCE) {
-        Ok(lock) => {
-            app.manage(Claim { _lock: lock });
-            for window in &app.config().app.windows {
-                WebviewWindowBuilder::from_config(app, window)?.build()?;
-            }
-        }
-        Err(refusal) => {
-            let handle = app.handle().clone();
-            app.dialog()
-                .message(refusal.message())
-                .title(app.package_info().name.clone())
-                .kind(MessageDialogKind::Warning)
-                .show(move |_| handle.exit(0));
-        }
+    let data_folder = app.path().app_data_dir()?;
+    if let Err(refusal) = open_if_alone(app.handle(), &data_folder, PATIENCE)? {
+        let handle = app.handle().clone();
+        app.dialog()
+            .message(refusal.message())
+            .title(app.package_info().name.clone())
+            .kind(MessageDialogKind::Warning)
+            .show(move |_| handle.exit(0));
     }
     Ok(())
+}
+
+/// Opens the configured windows once the data folder is claimed for the app's lifetime. A
+/// refused copy gets no window, so nothing in it can write.
+fn open_if_alone<R: Runtime>(
+    app: &AppHandle<R>,
+    data_folder: &Path,
+    patience: Duration,
+) -> tauri::Result<Result<(), Refusal>> {
+    let lock = match claim(data_folder, patience) {
+        Ok(lock) => lock,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    app.manage(Claim { _lock: lock });
+    for window in &app.config().app.windows {
+        WebviewWindowBuilder::from_config(app, window)?.build()?;
+    }
+    Ok(Ok(()))
 }
 
 /// Locks the data folder, waiting up to `patience` for another copy to end.
@@ -89,58 +100,104 @@ fn claim(data_folder: &Path, patience: Duration) -> Result<File, Refusal> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
+    use tauri::utils::config::WindowConfig;
 
-    const CONFIG: &str = include_str!("../tauri.conf.json");
     const NOW: Duration = Duration::ZERO;
 
-    /// A data folder that doesn't exist yet, as on the first start.
-    fn data_folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir()
-            .join(format!("ttrpg-helper-lock-{}", std::process::id()))
-            .join(name);
-        assert!(!folder.exists());
-        folder
+    /// A temporary folder, removed at the end of the test. Declare it before any claim on it,
+    /// so the lock is released first.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(name: &str) -> Self {
+            let folder = format!("ttrpg-helper-lock-{}-{name}", std::process::id());
+            let path = std::env::temp_dir().join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        /// A data folder that doesn't exist yet, as on the first start.
+        fn data(&self) -> PathBuf {
+            self.0.join("data")
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    /// The windows of `tauri.conf.json`.
+    fn configured_windows() -> Vec<WindowConfig> {
+        let json = include_str!("../tauri.conf.json");
+        let path = Path::new("tauri.conf.json");
+        let config = tauri::utils::config::parse::parse_json(json, path).unwrap();
+        config.app.windows
+    }
+
+    /// The GM app without a real window system.
+    fn mock_app() -> tauri::App<MockRuntime> {
+        let mut context = mock_context(noop_assets());
+        context.config_mut().app.windows = configured_windows();
+        mock_builder().build(context).unwrap()
+    }
+
+    #[test]
+    fn an_open_app_keeps_the_data_folder_to_itself() {
+        let temp = TempFolder::new("open-app");
+        let first = mock_app();
+        open_if_alone(first.handle(), &temp.data(), NOW)
+            .unwrap()
+            .unwrap();
+        assert!(first.get_webview_window("main").is_some());
+
+        let second = mock_app();
+        let refusal = open_if_alone(second.handle(), &temp.data(), NOW).unwrap();
+        assert_eq!(refusal, Err(Refusal::AlreadyOpen));
+        assert!(second.webview_windows().is_empty());
     }
 
     #[test]
     fn a_second_copy_is_refused_while_the_first_is_open() {
-        let folder = data_folder("second");
-        let _first = claim(&folder, NOW).unwrap();
-        assert_eq!(claim(&folder, NOW).unwrap_err(), Refusal::AlreadyOpen);
+        let temp = TempFolder::new("second");
+        let _first = claim(&temp.data(), NOW).unwrap();
+        assert_eq!(claim(&temp.data(), NOW).unwrap_err(), Refusal::AlreadyOpen);
     }
 
     #[test]
     fn a_lock_file_left_behind_does_not_shut_the_gm_out() {
-        let folder = data_folder("left-behind");
-        drop(claim(&folder, NOW).unwrap());
-        assert!(folder.join(LOCK_FILE).exists());
-        assert!(claim(&folder, NOW).is_ok());
+        let temp = TempFolder::new("left-behind");
+        drop(claim(&temp.data(), NOW).unwrap());
+        assert!(temp.data().join(LOCK_FILE).exists());
+        assert!(claim(&temp.data(), NOW).is_ok());
     }
 
     #[test]
     fn a_quick_reopen_waits_for_the_closing_copy_to_end() {
-        let folder = data_folder("reopen");
-        let closing = claim(&folder, NOW).unwrap();
+        let temp = TempFolder::new("reopen");
+        let closing = claim(&temp.data(), NOW).unwrap();
         let end = std::thread::spawn(move || {
             sleep(Duration::from_millis(200));
             drop(closing);
         });
-        assert!(claim(&folder, Duration::from_secs(30)).is_ok());
+        assert!(claim(&temp.data(), Duration::from_secs(30)).is_ok());
         end.join().unwrap();
     }
 
     #[test]
     fn copies_with_different_data_folders_do_not_block_each_other() {
-        let _first = claim(&data_folder("one"), NOW).unwrap();
-        assert!(claim(&data_folder("two"), NOW).is_ok());
+        let (one, two) = (TempFolder::new("one"), TempFolder::new("two"));
+        let _first = claim(&one.data(), NOW).unwrap();
+        assert!(claim(&two.data(), NOW).is_ok());
     }
 
     #[test]
     fn a_data_folder_that_cannot_be_locked_is_refused() {
-        let folder = data_folder("not-a-folder");
-        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
-        std::fs::write(&folder, "a file, not a folder").unwrap();
-        assert!(matches!(claim(&folder, NOW), Err(Refusal::Failed(_))));
+        let temp = TempFolder::new("not-a-folder");
+        std::fs::write(temp.data(), "a file, not a folder").unwrap();
+        assert!(matches!(claim(&temp.data(), NOW), Err(Refusal::Failed(_))));
     }
 
     #[test]
@@ -154,9 +211,7 @@ mod tests {
     #[test]
     fn no_window_opens_before_the_data_folder_is_claimed() {
         // Tauri opens every window marked `create` before our setup runs.
-        let config =
-            tauri::utils::config::parse::parse_json(CONFIG, Path::new("tauri.conf.json")).unwrap();
-        let windows = config.app.windows;
+        let windows = configured_windows();
         assert_eq!(windows.len(), 1);
         assert!(windows.iter().all(|window| !window.create));
     }

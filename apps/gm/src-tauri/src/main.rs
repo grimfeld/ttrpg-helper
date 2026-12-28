@@ -5,7 +5,7 @@
 mod data_folder_lock;
 mod media_import;
 
-fn main() {
+fn main() -> tauri::Result<()> {
     tauri::Builder::default()
         .setup(data_folder_lock::open_main_window)
         .plugin(tauri_plugin_fs::init())
@@ -16,5 +16,4 @@ fn main() {
             media_import::read_picked_image
         ])
         .run(tauri::generate_context!())
-        .expect("the Tauri app failed to start");
 }
