@@ -30,7 +30,6 @@ export function BroadcastView({ projection }: Props) {
   if (scene !== shown) {
     setShown(scene);
     if (scene === null) setLeaving(lead !== null);
-    else if (scene.take === lead) setLeaving(false);
     setTakes(
       scene === null ? seen(takes, lead) : withScene(takes, lead, scene)
     );
@@ -103,7 +102,7 @@ function seen(
 }
 
 /**
- * Puts a Scene on the canvas: an edit in its take's place, a new take after the lead. An image
+ * Puts a Scene on the canvas: an edit in its take's place, a new take after the lead. What
  * the edit hides goes from the other takes too: the same Scene may still be fading out there.
  */
 function withScene(
@@ -120,6 +119,10 @@ function withScene(
       ? scene
       : {
           ...take,
+          title:
+            take.title === before.title && before.title !== scene.title
+              ? ""
+              : take.title,
           backgrounds: take.backgrounds.filter(
             ({ url }) => !backgrounds.has(url)
           ),
@@ -128,13 +131,18 @@ function withScene(
   );
 }
 
-/** The images an edit took away. */
+/** The images an edit took away, or left fewer copies of. */
 function hidden(
   before: readonly { readonly url: string }[],
   after: readonly { readonly url: string }[]
 ): ReadonlySet<string> {
-  const kept = new Set(after.map(({ url }) => url));
-  return new Set(before.map(({ url }) => url).filter((url) => !kept.has(url)));
+  const copies = (images: typeof before, of: string) =>
+    images.filter(({ url }) => url === of).length;
+  return new Set(
+    before
+      .map(({ url }) => url)
+      .filter((url) => copies(after, url) < copies(before, url))
+  );
 }
 
 const slots = (scene: ProjectedScene) => ({

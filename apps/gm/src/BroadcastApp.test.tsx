@@ -228,6 +228,35 @@ describe("Broadcast window", () => {
     expect(shows("asset://Same.png")).toBe(2);
   });
 
+  it("takes a hidden copy of an image and a cleared title off the outgoing takes", () => {
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    const token = {
+      url: "asset://token.png",
+      position: { x: 0.2, y: 0.5 },
+      height: 0.3,
+    };
+    const scene = {
+      take: 1,
+      title: "Ambush",
+      backgrounds: [],
+      overlays: [token, { ...token, position: { x: 0.8, y: 0.5 } }],
+    };
+    send({ revision: 1, blackout: false, scene });
+    loadImages("Ambush");
+    send({ revision: 2, blackout: false, scene: { ...scene, take: 2 } });
+    expect(canvas().querySelectorAll("img")).toHaveLength(4);
+    send({
+      revision: 3,
+      blackout: false,
+      scene: { ...scene, take: 2, title: "", overlays: [token] },
+    });
+    expect(takes()).toHaveLength(2);
+    // Only the new take's remaining copy is left.
+    expect(canvas().querySelectorAll("img")).toHaveLength(1);
+    expect(screen.queryByText("Ambush")).toBeNull();
+  });
+
   it("carries on from the opacities on screen on a second Activate mid-crossfade", () => {
     vi.useFakeTimers();
     const { receiver, send } = fakeReceiver();
