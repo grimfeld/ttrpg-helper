@@ -5,6 +5,7 @@ import {
   type BroadcastProjection,
   CROSSFADE_MS,
   fitRect,
+  IMAGE_WAIT_MS,
   overlayRect,
   type ProjectedScene,
 } from "@ttrpg-helper/core";
@@ -23,21 +24,26 @@ export function BroadcastView({ projection }: Props) {
   const [takes, setTakes] = useState<readonly ProjectedScene[]>([]);
   const [lead, setLead] = useState<number | null>(null);
   const [shown, setShown] = useState<ProjectedScene | null>(null);
+  // Going off air fades to black over what was on air. A Scene activated during that fade
+  // waits for it to end, or the black would lift off the old picture.
+  const [leaving, setLeaving] = useState(false);
   if (scene !== shown) {
     setShown(scene);
+    if (scene === null) setLeaving(lead !== null);
+    else if (scene.take === lead) setLeaving(false);
     setTakes(
       scene === null ? seen(takes, lead) : withScene(takes, lead, scene)
     );
   }
 
-  // Once the crossfade is over, only its lead stays; nothing stays once the black that covers
-  // an empty air has faded in.
-  const offAir = scene === null;
+  // Once the crossfade is over, only its lead stays. Once the fade to black is over, the lead
+  // goes too, and only a Scene activated since is left.
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (offAir) {
-        setTakes([]);
+      if (leaving) {
+        setTakes((current) => current.slice(leadIndex(current, lead) + 1));
         setLead(null);
+        setLeaving(false);
       } else {
         setTakes((current) => current.slice(leadIndex(current, lead)));
       }
@@ -45,7 +51,7 @@ export function BroadcastView({ projection }: Props) {
     return () => {
       clearTimeout(timer);
     };
-  }, [offAir, lead]);
+  }, [leaving, lead]);
 
   const up = leadIndex(takes, lead);
   return (
@@ -57,6 +63,7 @@ export function BroadcastView({ projection }: Props) {
             scene={take}
             lead={lead}
             waiting={lead === null || index > up}
+            held={leaving}
             onReady={setLead}
           />
         ))}
@@ -65,7 +72,9 @@ export function BroadcastView({ projection }: Props) {
         <div
           className="blackout"
           data-on={
-            projection?.blackout === true || scene === null ? "true" : "false"
+            projection?.blackout === true || scene === null || leaving
+              ? "true"
+              : "false"
           }
           style={{ transitionDuration: `${String(CROSSFADE_MS)}ms` }}
         />
@@ -93,15 +102,39 @@ function seen(
   return lead === null ? [] : takes.slice(0, leadIndex(takes, lead) + 1);
 }
 
-/** Puts a Scene on the canvas: an edit in its take's place, a new take after the lead. */
+/**
+ * Puts a Scene on the canvas: an edit in its take's place, a new take after the lead. An image
+ * the edit hides goes from the other takes too: the same Scene may still be fading out there.
+ */
 function withScene(
   takes: readonly ProjectedScene[],
   lead: number | null,
   scene: ProjectedScene
 ): readonly ProjectedScene[] {
-  if (takes.some(({ take }) => take === scene.take))
-    return takes.map((take) => (take.take === scene.take ? scene : take));
-  return [...seen(takes, lead), scene];
+  const before = takes.find(({ take }) => take === scene.take);
+  if (before === undefined) return [...seen(takes, lead), scene];
+  const backgrounds = hidden(before.backgrounds, scene.backgrounds);
+  const overlays = hidden(before.overlays, scene.overlays);
+  return takes.map((take) =>
+    take === before
+      ? scene
+      : {
+          ...take,
+          backgrounds: take.backgrounds.filter(
+            ({ url }) => !backgrounds.has(url)
+          ),
+          overlays: take.overlays.filter(({ url }) => !overlays.has(url)),
+        }
+  );
+}
+
+/** The images an edit took away. */
+function hidden(
+  before: readonly { readonly url: string }[],
+  after: readonly { readonly url: string }[]
+): ReadonlySet<string> {
+  const kept = new Set(after.map(({ url }) => url));
+  return new Set(before.map(({ url }) => url).filter((url) => !kept.has(url)));
 }
 
 const slots = (scene: ProjectedScene) => ({
@@ -119,17 +152,21 @@ function Take({
   scene,
   lead,
   waiting,
+  held,
   onReady,
 }: {
   readonly scene: ProjectedScene;
   readonly lead: number | null;
   readonly waiting: boolean;
+  /** Not to fade in yet: what was on air is still fading to black. */
+  readonly held: boolean;
   readonly onReady: (take: number) => void;
 }) {
   const { take } = scene;
   const { backgrounds, overlays } = slots(scene);
 
-  // The crossfade waits for the images, or the old picture would fade out to black first.
+  // The crossfade waits for the images, or the old picture would fade out to black first. It
+  // doesn't wait for ever: an image that never answers can't hold the old Scene on air.
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const settle = (slot: string) => {
     setSettled((current) => new Set(current).add(slot));
@@ -138,8 +175,18 @@ function Take({
     settled.has(slot)
   );
   useEffect(() => {
-    if (waiting && ready) onReady(take);
-  }, [waiting, ready, onReady, take]);
+    if (!waiting || held) return;
+    if (ready) {
+      onReady(take);
+      return;
+    }
+    const timer = setTimeout(() => {
+      onReady(take);
+    }, IMAGE_WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [waiting, held, ready, onReady, take]);
 
   // When the lead changes, every take on screen starts a fade in the same frame, from the
   // opacity it shows now. The opacities then add up to 1 all the way, even when an Activate

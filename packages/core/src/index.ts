@@ -92,6 +92,7 @@ export {
   type ProjectedOverlay,
   type ProjectedScene,
   CROSSFADE_MS,
+  IMAGE_WAIT_MS,
   activate,
   isNewer,
   leaveCampaign,

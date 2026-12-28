@@ -35,6 +35,27 @@ async function broadcastWindow() {
   return WebviewWindow.getByLabel(BROADCAST_LABEL);
 }
 
+/** Creates the Broadcast window. Tauri answers on the window's own events, not by throwing. */
+function createBroadcastWindow(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const created = new WebviewWindow(BROADCAST_LABEL, {
+      url: "index.html?view=broadcast",
+      title: "TTRPG Helper Broadcast",
+      width: 1280,
+      height: 720,
+    });
+    void created.once("tauri://created", () => {
+      resolve();
+    });
+    void created.once("tauri://error", ({ payload }) => {
+      reject(new Error(String(payload)));
+    });
+  });
+}
+
+/** The creation under way, so a second press waits for it rather than failing on its label. */
+let creating: Promise<void> | undefined;
+
 async function leaveFullscreen() {
   await (await broadcastWindow())?.setFullscreen(false);
 }
@@ -46,12 +67,10 @@ export const tauriBroadcast: BroadcastLink = {
       await existing.setFocus();
       return;
     }
-    new WebviewWindow(BROADCAST_LABEL, {
-      url: "index.html?view=broadcast",
-      title: "TTRPG Helper Broadcast",
-      width: 1280,
-      height: 720,
+    creating ??= createBroadcastWindow().finally(() => {
+      creating = undefined;
     });
+    await creating;
   },
   async toggleFullscreen() {
     const window = await broadcastWindow();

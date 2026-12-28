@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type BroadcastProjection, isNewer } from "@ttrpg-helper/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { App } from "./App";
 import {
   JPG,
@@ -17,7 +17,15 @@ import {
   testPlatform,
 } from "./testPlatform";
 
-afterEach(cleanup);
+// jsdom has no Web Animations, which the On-air monitor's crossfade uses.
+beforeEach(() => {
+  Element.prototype.animate = () =>
+    ({ cancel: () => undefined }) as unknown as Animation;
+});
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(Element.prototype, "animate");
+});
 
 const last = (platform: TestPlatform): BroadcastProjection | undefined =>
   platform.broadcastWindow.sent.at(-1);
@@ -104,6 +112,21 @@ describe("On air", () => {
       editor().getByRole<HTMLButtonElement>("button", { name: "Delete Scene" })
         .disabled
     ).toBe(false);
+  });
+
+  it("closes an open Delete confirmation when its Scene goes on air", async () => {
+    const platform = await setUp();
+    fireEvent.click(editor().getByRole("button", { name: "Delete Scene" }));
+    fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+    await waitFor(() => {
+      expect(last(platform)?.scene?.take).toBe(1);
+    });
+    expect(editor().queryByRole("alertdialog")).toBeNull();
+    // Taking it off air again doesn't bring the confirmation back.
+    fireEvent.click(scenes().getByRole("button", { name: /^Scene 2/ }));
+    fireEvent.click(editor().getByRole("button", { name: "Activate" }));
+    fireEvent.click(scenes().getByRole("button", { name: /^Scene 1/ }));
+    expect(editor().queryByRole("alertdialog")).toBeNull();
   });
 
   it("activates with Ctrl+Enter", async () => {

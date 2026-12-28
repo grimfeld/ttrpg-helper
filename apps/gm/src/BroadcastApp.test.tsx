@@ -5,7 +5,11 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import type { BroadcastProjection } from "@ttrpg-helper/core";
+import {
+  type BroadcastProjection,
+  CROSSFADE_MS,
+  IMAGE_WAIT_MS,
+} from "@ttrpg-helper/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BroadcastApp } from "./BroadcastApp";
 import { Root } from "./BroadcastRoot";
@@ -181,7 +185,7 @@ describe("Broadcast window", () => {
     loadImages("First");
     send(onAir(2, 2, "Second"));
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(IMAGE_WAIT_MS - 1);
     });
     const [background, token] = imagesOf("Second");
     if (background === undefined || token === undefined)
@@ -192,6 +196,36 @@ describe("Broadcast window", () => {
     fireEvent.error(token);
     expect(fadeOf("First")?.to).toBe(0);
     expect(fadeOf("Second")?.to).toBe(1);
+  });
+
+  it("crossfades anyway when an image neither loads nor fails", () => {
+    vi.useFakeTimers();
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send(onAir(2, 2, "Second"));
+    act(() => {
+      vi.advanceTimersByTime(IMAGE_WAIT_MS);
+    });
+    expect(fadeOf("First")?.to).toBe(0);
+    expect(fadeOf("Second")?.to).toBe(1);
+  });
+
+  it("takes an image an edit hides off the outgoing takes too", () => {
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    const first = onAir(1, 1, "Same");
+    send(first);
+    loadImages("Same");
+    const again = { ...first.scene, take: 2, title: "Again" };
+    send({ ...first, revision: 2, scene: again });
+    const shows = (url: string) =>
+      canvas().querySelectorAll(`img[src="${url}"]`).length;
+    expect(shows("asset://token.png")).toBe(2);
+    send({ ...first, revision: 3, scene: { ...again, overlays: [] } });
+    expect(shows("asset://token.png")).toBe(0);
+    expect(shows("asset://Same.png")).toBe(2);
   });
 
   it("carries on from the opacities on screen on a second Activate mid-crossfade", () => {
@@ -261,6 +295,30 @@ describe("Broadcast window", () => {
       vi.advanceTimersByTime(600);
     });
     expect(takes()).toHaveLength(0);
+  });
+
+  it("finishes the fade to black before a Scene activated during it", () => {
+    vi.useFakeTimers();
+    const { receiver, send } = fakeReceiver();
+    render(<BroadcastApp receiver={receiver} />);
+    const black = () =>
+      canvas().querySelector(".blackout")?.getAttribute("data-on");
+    send(onAir(1, 1, "First"));
+    loadImages("First");
+    send({ revision: 2, blackout: false, scene: null });
+    act(() => {
+      vi.advanceTimersByTime(CROSSFADE_MS / 2);
+    });
+    send(onAir(3, 2, "Second"));
+    loadImages("Second");
+    expect(black()).toBe("true");
+    expect(fadeOf("Second")).toBeUndefined();
+    act(() => {
+      vi.advanceTimersByTime(CROSSFADE_MS / 2);
+    });
+    expect(screen.queryByText("First")).toBeNull();
+    expect(black()).toBe("false");
+    expect(fadeOf("Second")?.to).toBe(1);
   });
 
   it("updates the picture in place for an edit within the same take", () => {

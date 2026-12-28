@@ -55,6 +55,8 @@ export function SceneEditor({
     undefined
   );
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Ctrl+Enter can put the Scene on air while the confirmation is open.
+  if (confirmingDelete && isActive) setConfirmingDelete(false);
   const edit = (change: (scene: Scene) => Scene) => {
     apply((scenes) => updateScene(scenes, scene.id, change));
   };

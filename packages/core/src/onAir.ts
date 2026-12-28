@@ -13,6 +13,9 @@ import type { Scene } from "./scenes";
 /** How long a Transition (the crossfade) and a Blackout fade take. */
 export const CROSSFADE_MS = 600;
 
+/** How long a crossfade waits for the new Scene's images before it starts without them. */
+export const IMAGE_WAIT_MS = 2000;
+
 export interface OnAir {
   readonly activeSceneId: string | null;
   readonly blackout: boolean;

@@ -10,8 +10,24 @@ const windows = vi.hoisted(() => {
     setFullscreen: vi.fn(() => Promise.resolve()),
     isFullscreen: vi.fn(() => Promise.resolve(false)),
   };
-  const WebviewWindow = Object.assign(vi.fn(), { getByLabel: vi.fn() });
-  return { existing, WebviewWindow };
+  /** How Tauri answers a window's creation, on the new window's own events. */
+  const creation = { event: "tauri://created", payload: null as unknown };
+  const WebviewWindow = Object.assign(
+    vi.fn(function (this: { once: unknown }) {
+      this.once = (
+        name: string,
+        handler: (e: { payload: unknown }) => void
+      ) => {
+        if (name === creation.event)
+          setTimeout(() => {
+            handler({ payload: creation.payload });
+          }, 0);
+        return Promise.resolve(() => undefined);
+      };
+    }),
+    { getByLabel: vi.fn() }
+  );
+  return { existing, creation, WebviewWindow };
 });
 vi.mock("@tauri-apps/api/event", () => event);
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
@@ -24,6 +40,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  windows.creation.event = "tauri://created";
+  windows.creation.payload = null;
 });
 
 describe("tauriBroadcast", () => {
@@ -39,6 +57,21 @@ describe("tauriBroadcast", () => {
     windows.WebviewWindow.getByLabel.mockResolvedValueOnce(windows.existing);
     await tauriBroadcast.open();
     expect(windows.existing.setFocus).toHaveBeenCalled();
+  });
+
+  it("fails when Tauri can't create the window, and can be tried again", async () => {
+    windows.WebviewWindow.getByLabel.mockResolvedValue(null);
+    windows.creation.event = "tauri://error";
+    windows.creation.payload = "no display";
+    await expect(tauriBroadcast.open()).rejects.toThrow("no display");
+    windows.creation.event = "tauri://created";
+    await expect(tauriBroadcast.open()).resolves.toBeUndefined();
+  });
+
+  it("creates one window when asked twice at once", async () => {
+    windows.WebviewWindow.getByLabel.mockResolvedValue(null);
+    await Promise.all([tauriBroadcast.open(), tauriBroadcast.open()]);
+    expect(windows.WebviewWindow).toHaveBeenCalledTimes(1);
   });
 
   it("toggles fullscreen when the window is open", async () => {
