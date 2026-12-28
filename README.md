@@ -40,4 +40,4 @@ Keys in the main window:
 - **Ctrl+Enter**: Activate the Selected Scene.
 - **B**: Blackout on or off (not while typing in a field).
 
-Nothing is on air when the app starts, and going back to the Campaign list takes everything off air.
+Nothing is on air when the app starts, and going back to the Campaign list takes everything off air. Closing the main window ends the session: the Broadcast window closes with it.
